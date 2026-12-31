@@ -13,6 +13,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.List;
 
 public class CrafterCorePatternProviderScreen extends AEBaseScreen<CrafterCorePatternProviderMenu> {
@@ -50,8 +51,8 @@ public class CrafterCorePatternProviderScreen extends AEBaseScreen<CrafterCorePa
     private static final int EMPTY_PEDESTAL_SLOT_TEXTURE_X = 237;
     private static final int EMPTY_PEDESTAL_SLOT_TEXTURE_Y = 54;
     private static final int SLOT_RENDER_SIZE = 16;
-    private static final Field SLOT_X_FIELD = getSlotField("x");
-    private static final Field SLOT_Y_FIELD = getSlotField("y");
+    private static final Field SLOT_X_FIELD = getSlotField("x", 0);
+    private static final Field SLOT_Y_FIELD = getSlotField("y", 1);
 
     private final CrafterCorePatternProviderLockReason lockReason;
 
@@ -253,13 +254,26 @@ public class CrafterCorePatternProviderScreen extends AEBaseScreen<CrafterCorePa
         }
     }
 
-    private static Field getSlotField(String name) {
+    /** 在开发映射和生产混淆环境中解析 Slot 的两个坐标字段。 */
+    private static Field getSlotField(String officialName, int coordinateIndex) {
         try {
-            Field field = Slot.class.getDeclaredField(name);
+            Field field = Slot.class.getDeclaredField(officialName);
             field.setAccessible(true);
             return field;
         } catch (NoSuchFieldException e) {
-            throw new IllegalStateException("Missing Slot field: " + name, e);
+            // 生产环境可能将 x/y 重命名，但它们仍是 Slot 中唯一的 public final int 坐标字段。
+            Field[] coordinateFields = java.util.Arrays.stream(Slot.class.getDeclaredFields())
+                    .filter(field -> field.getType() == int.class)
+                    .filter(field -> Modifier.isPublic(field.getModifiers()))
+                    .filter(field -> Modifier.isFinal(field.getModifiers()))
+                    .toArray(Field[]::new);
+            if (coordinateFields.length == 2) {
+                Field field = coordinateFields[coordinateIndex];
+                field.setAccessible(true);
+                return field;
+            }
+
+            throw new IllegalStateException("Missing Slot coordinate field: " + officialName, e);
         }
     }
 }
