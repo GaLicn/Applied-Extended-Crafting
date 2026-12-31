@@ -25,7 +25,6 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 
@@ -106,10 +105,15 @@ public class CrafterCorePatternProviderBlockEntity extends AbstractPatternProvid
         }
 
         var patternInputs = this.extractInputs(patternDetails).orElse(Map.of());
-        var recipe = this.recipeMatcher.findRecipe(patternInputs, this.extractOutputs(patternDetails), level);
-        if (recipe == null) {
+        var recipeMatch = this.recipeMatcher.findRecipeMatch(
+                patternInputs,
+                this.extractOutputs(patternDetails),
+                level
+        );
+        if (recipeMatch == null) {
             return false;
         }
+        var recipe = recipeMatch.recipe();
 
         int requiredPedestals = this.getRequiredPedestalCount(recipe);
         if (this.getPedestalCount() < requiredPedestals) {
@@ -127,7 +131,7 @@ public class CrafterCorePatternProviderBlockEntity extends AbstractPatternProvid
             return this.pushPatternToNetwork(patternDetails);
         }
 
-        var preview = this.buildDisplayPreview(patternDetails, recipe);
+        var preview = this.buildDisplayPreview(recipeMatch);
         this.processingCenterInput = preview.centerInput();
         this.processingPedestalInputs.clear();
         this.processingPedestalInputs.addAll(preview.pedestalInputs());
@@ -329,78 +333,17 @@ public class CrafterCorePatternProviderBlockEntity extends AbstractPatternProvid
         this.saveChanges();
     }
 
-    private DisplayPreview buildDisplayPreview(IPatternDetails patternDetails, ICombinationRecipe recipe) {
-        var remainingInputs = this.collectDisplayInputs(patternDetails);
-        var centerIngredient = CombinationRecipeMatcher.getCenterIngredient(recipe);
-        var centerInput = this.takeFirstMatching(remainingInputs, centerIngredient);
-        if (centerInput == null) {
-            centerInput = this.createDisplayStack(centerIngredient);
+    private DisplayPreview buildDisplayPreview(CombinationRecipeMatcher.RecipeMatch recipeMatch) {
+        var pedestalInputs = new ArrayList<GenericStack>(recipeMatch.pedestalInputs().size());
+        for (var input : recipeMatch.pedestalInputs()) {
+            pedestalInputs.add(new GenericStack(input, 1));
         }
 
-        var pedestalInputs = new ArrayList<GenericStack>();
-        for (var ingredient : CombinationRecipeMatcher.getPedestalIngredients(recipe)) {
-            if (ingredient.isEmpty()) {
-                continue;
-            }
-
-            var displayInput = this.takeFirstMatching(remainingInputs, ingredient);
-            if (displayInput == null) {
-                displayInput = this.createDisplayStack(ingredient);
-            }
-
-            if (displayInput != null) {
-                pedestalInputs.add(displayInput);
-            }
-        }
-
-        return new DisplayPreview(centerInput, List.copyOf(pedestalInputs));
-    }
-
-    private List<GenericStack> collectDisplayInputs(IPatternDetails patternDetails) {
-        var result = new ArrayList<GenericStack>();
-
-        for (var input : patternDetails.getInputs()) {
-            var possibleInputs = input.getPossibleInputs();
-            if (possibleInputs.length == 0) {
-                continue;
-            }
-
-            var displayInput = possibleInputs[0];
-            result.add(new GenericStack(displayInput.what(), Math.max(1, displayInput.amount() * input.getMultiplier())));
-        }
-
-        return result;
-    }
-
-    @Nullable
-    private GenericStack takeFirstMatching(List<GenericStack> candidates, Ingredient ingredient) {
-        for (int i = 0; i < candidates.size(); i++) {
-            var candidate = candidates.get(i);
-            if (!AEItemKey.is(candidate.what())) {
-                continue;
-            }
-
-            var stack = ((AEItemKey) candidate.what()).toStack((int) Math.max(1, candidate.amount()));
-            if (!ingredient.test(stack)) {
-                continue;
-            }
-
-            candidates.remove(i);
-            return candidate;
-        }
-
-        return null;
-    }
-
-    @Nullable
-    private GenericStack createDisplayStack(Ingredient ingredient) {
-        for (var stack : ingredient.getItems()) {
-            if (!stack.isEmpty()) {
-                return this.toGenericStack(stack);
-            }
-        }
-
-        return null;
+        // 使用匹配器选中的物品，避免中心输入和基座输入重叠时显示错误。
+        return new DisplayPreview(
+                new GenericStack(recipeMatch.centerInput(), 1),
+                List.copyOf(pedestalInputs)
+        );
     }
 
     @Nullable

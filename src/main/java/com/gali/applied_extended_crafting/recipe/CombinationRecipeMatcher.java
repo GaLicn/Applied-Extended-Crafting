@@ -33,20 +33,29 @@ public class CombinationRecipeMatcher implements IRecipeMatcher<ICombinationReci
     @Override
     @Nullable
     public ItemStack findRecipeOutput(Map<AEKey, Long> patternInputs, Map<AEKey, Long> patternOutputs, Level level) {
-        var recipe = this.findRecipe(patternInputs, patternOutputs, level);
-        return recipe == null ? null : recipe.getResultItem(level.registryAccess());
+        var match = this.findRecipeMatch(patternInputs, patternOutputs, level);
+        return match == null ? null : match.recipe().getResultItem(level.registryAccess());
     }
 
     @Nullable
     public ICombinationRecipe findRecipe(Map<AEKey, Long> patternInputs, Map<AEKey, Long> patternOutputs,
                                          Level level) {
+        var match = this.findRecipeMatch(patternInputs, patternOutputs, level);
+        return match == null ? null : match.recipe();
+    }
+
+    /** 返回配方和实际输入分配，界面预览必须复用这份分配。 */
+    @Nullable
+    public RecipeMatch findRecipeMatch(Map<AEKey, Long> patternInputs, Map<AEKey, Long> patternOutputs,
+                                       Level level) {
         for (var recipe : this.getRecipes(level)) {
             if (!this.matchesOutput(patternOutputs, recipe, level)) {
                 continue;
             }
 
-            if (this.matchesInputs(patternInputs, recipe)) {
-                return recipe;
+            var inputMatch = this.matchesInputs(patternInputs, recipe);
+            if (inputMatch != null) {
+                return new RecipeMatch(recipe, inputMatch.centerInput(), inputMatch.pedestalInputs());
             }
         }
 
@@ -82,21 +91,22 @@ public class CombinationRecipeMatcher implements IRecipeMatcher<ICombinationReci
         return entry.getValue() == recipeOutput.getCount() && itemKey.getItem() == recipeOutput.getItem();
     }
 
-    private boolean matchesInputs(Map<AEKey, Long> patternInputs, ICombinationRecipe recipe) {
+    @Nullable
+    private InputMatch matchesInputs(Map<AEKey, Long> patternInputs, ICombinationRecipe recipe) {
         var expandedInputs = this.expandInputs(patternInputs);
         if (expandedInputs == null) {
-            return false;
+            return null;
         }
 
         var centerIngredient = getCenterIngredient(recipe);
         if (centerIngredient.isEmpty()) {
-            return false;
+            return null;
         }
 
         var pedestalIngredients = getPedestalIngredients(recipe);
 
         if (expandedInputs.size() != pedestalIngredients.size() + 1) {
-            return false;
+            return null;
         }
 
         for (int i = 0; i < expandedInputs.size(); i++) {
@@ -107,12 +117,17 @@ public class CombinationRecipeMatcher implements IRecipeMatcher<ICombinationReci
 
             var remainingInputs = new ArrayList<>(expandedInputs);
             remainingInputs.remove(i);
-            if (this.matchIngredients(pedestalIngredients, remainingInputs)) {
-                return true;
+            var pedestalMatches = this.matchIngredients(pedestalIngredients, remainingInputs);
+            if (pedestalMatches != null) {
+                var pedestalInputs = new ArrayList<AEItemKey>(pedestalMatches.length);
+                for (int ingredientIndex = 0; ingredientIndex < pedestalMatches.length; ingredientIndex++) {
+                    pedestalInputs.add(remainingInputs.get(pedestalMatches[ingredientIndex]));
+                }
+                return new InputMatch(centerCandidate, List.copyOf(pedestalInputs));
             }
         }
 
-        return false;
+        return null;
     }
 
     @Nullable
@@ -161,14 +176,15 @@ public class CombinationRecipeMatcher implements IRecipeMatcher<ICombinationReci
                 .toList();
     }
 
-    private boolean matchIngredients(List<Ingredient> ingredients, List<AEItemKey> inputs) {
+    @Nullable
+    private int[] matchIngredients(List<Ingredient> ingredients, List<AEItemKey> inputs) {
         if (ingredients.size() != inputs.size()) {
-            return false;
+            return null;
         }
 
         var graph = this.buildMatchGraph(ingredients, inputs);
         if (graph == null) {
-            return false;
+            return null;
         }
 
         var ingredientOrder = new ArrayList<Integer>(ingredients.size());
@@ -183,11 +199,20 @@ public class CombinationRecipeMatcher implements IRecipeMatcher<ICombinationReci
         for (var ingredientIndex : ingredientOrder) {
             boolean[] visitedInputs = new boolean[inputs.size()];
             if (!this.tryMatchIngredient(ingredientIndex, graph, inputMatches, visitedInputs)) {
-                return false;
+                return null;
             }
         }
 
-        return true;
+        var ingredientMatches = new int[ingredients.size()];
+        Arrays.fill(ingredientMatches, -1);
+        for (int inputIndex = 0; inputIndex < inputMatches.length; inputIndex++) {
+            int ingredientIndex = inputMatches[inputIndex];
+            if (ingredientIndex >= 0) {
+                ingredientMatches[ingredientIndex] = inputIndex;
+            }
+        }
+
+        return ingredientMatches;
     }
 
     @Nullable
@@ -231,5 +256,11 @@ public class CombinationRecipeMatcher implements IRecipeMatcher<ICombinationReci
         }
 
         return false;
+    }
+
+    public record RecipeMatch(ICombinationRecipe recipe, AEItemKey centerInput, List<AEItemKey> pedestalInputs) {
+    }
+
+    private record InputMatch(AEItemKey centerInput, List<AEItemKey> pedestalInputs) {
     }
 }
